@@ -813,21 +813,17 @@ function coupleHTMLOrdered(p, spousesOrdered, bloodId){
 function coupleHTML(p, blue){
   const spouses = getSpouses(p.id);
   let html;
-  // Default ordering: person first, then spouses. If there are 2+ spouses
-  // and the FIRST one (earliest marriageOrder) is divorced, put that spouse
-  // on the left and the person in the middle, so their shared children read
-  // naturally from the left-hand connector, and the later spouse to the right.
-  if(p.id === 'p10' && spouses.length > 1){
-    // Special case: Nanu (p10) stays in the middle regardless of marriage
-    // order, with Tahira (marriage 1) to his left and Farha (marriage 2)
-    // to his right. bloodId stays p10 either way, so the connector coming
-    // down from Apa/Baredada always anchors to Nanu himself, never Tahira.
+  if(spouses.length > 1){
+    // General rule, for ANY person with 2+ spouses: the blood-line person
+    // always stays in the center. Marriage-order-1 spouse goes to the
+    // LEFT, and every later spouse (order 2, 3, ...) goes to the RIGHT,
+    // in order. bloodId stays this person's own id regardless of side
+    // ordering, so the connector coming down from above always anchors
+    // to them specifically, never to whichever spouse is drawn first.
     const byOrder = [...spouses].sort((a,b)=>(a.marriageOrder||1)-(b.marriageOrder||1));
-    const left = byOrder.filter(s=>(s.marriageOrder||1) === 1);
-    const right = byOrder.filter(s=>(s.marriageOrder||1) !== 1);
+    const left = byOrder.slice(0, 1);
+    const right = byOrder.slice(1);
     html = coupleHTMLOrdered(p, [...left, p, ...right]);
-  }else if(spouses.length > 1 && spouses[0].divorced){
-    html = coupleHTMLOrdered(p, [spouses[0], p, ...spouses.slice(1)]);
   }else{
     html = coupleHTMLOrdered(p, [p, ...spouses]);
   }
