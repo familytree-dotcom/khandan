@@ -1922,6 +1922,22 @@ window.addEventListener('resize', ()=>{ positionGraftRoots(); drawConnectors(); 
 (async function init(){
   await loadData();
   renderTree();
+
+  // Netlify (and some hosts) can finish the first render before fonts/layout
+  // fully settle, making the initial top-padding calculation too small.
+  // Force a clean remeasure once the page is truly done loading.
+  if(document.fonts && document.fonts.ready){
+    document.fonts.ready.then(()=>{
+      positionGraftRoots();
+      drawConnectors();
+    });
+  }
+  window.addEventListener('load', ()=>{
+    setTimeout(()=>{
+      positionGraftRoots();
+      drawConnectors();
+    }, 150);
+  });
 })();
 </script>
 </body>
