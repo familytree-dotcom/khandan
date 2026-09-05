@@ -119,11 +119,17 @@
   }
   .person:hover{background:var(--accent-soft);}
   .person.dim{opacity:0.55;}
-  .marriage-badge{
+    .marriage-badge{
     position:absolute; top:-2px; right:2px; width:17px; height:17px; border-radius:50%;
     background:var(--accent); color:#fff; font-size:10px; font-weight:bold;
     display:flex; align-items:center; justify-content:center; border:2px solid var(--bg);
     line-height:1;
+  }
+  .same-person-badge{
+    position:absolute; top:-2px; left:2px; width:17px; height:17px; border-radius:50%;
+    background:var(--married-in); color:#fff; font-size:10px; font-weight:bold;
+    display:flex; align-items:center; justify-content:center; border:2px solid var(--bg);
+    line-height:1; cursor:pointer; z-index:6;
   }
   .avatar{
     width:56px; height:56px; border-radius:50%; background:var(--accent-soft);
@@ -230,6 +236,7 @@
   .couple-blue .spouse-link.divorced::after{background:var(--danger);}
   .couple-blue .person:hover{background:#d5e2ee;}
   .married-in-note{font-size:10px; color:var(--married-in); text-align:center; margin-top:2px;}
+    .same-person-flash{outline:3px solid var(--married-in); outline-offset:3px;}
   ::-webkit-scrollbar{height:10px; width:10px;}
   ::-webkit-scrollbar-thumb{background:var(--line); border-radius:5px;}
 </style>
@@ -432,8 +439,9 @@ seedPeople.forEach(p=>{
   p.gender = p.gender || '';
   p.occupation = p.occupation || '';
   p.maidenName = p.maidenName || '';
-  p.photoKey = 'photo:' + p.id;
+    p.photoKey = 'photo:' + p.id;
   p.divorced = !!p.divorced;
+  p.samePersonId = p.samePersonId || null;
 });
 
 const EDIT_PIN = '1225'; // change this to whatever you like by editing this line
@@ -519,8 +527,9 @@ function normalizePerson(p){
   p.gender = p.gender || '';
   p.occupation = p.occupation || '';
   p.maidenName = p.maidenName || '';
-  p.photoKey = p.photoKey || ('photo:' + p.id);
+    p.photoKey = p.photoKey || ('photo:' + p.id);
   p.divorced = !!p.divorced;
+  p.samePersonId = p.samePersonId || null;
   return p;
 }
 
@@ -772,10 +781,14 @@ function personHTML(p, dim, isBlood){
   const { row1, row2, sub } = getNameParts(p);
   const initials = (row1||'?').charAt(0).toUpperCase();
   const dates = (p.dob||p.dod) ? `${p.dob||'?'} – ${p.dod||(p.deceased?'?':'')}` : (p.deceased ? 'deceased' : '');
-  const badge = marriageBadgeFor(p);
+    const badge = marriageBadgeFor(p);
+  const samePersonBadge = (p.samePersonId && people[p.samePersonId])
+    ? `<div class="same-person-badge" data-jumpto="${p.samePersonId}" title="Same person appears elsewhere in the tree">↔</div>`
+    : '';
   return `
     <div class="person ${dim?'dim':''}" data-id="${p.id}"${isBlood ? ' data-blood="1"' : ''}>
       ${badge ? `<div class="marriage-badge" title="Marriage ${badge}">${badge}</div>` : ''}
+      ${samePersonBadge}
       <div class="avatar" data-avatar="${p.id}">${initials}</div>
       <div class="p-nick">${row1}</div>
       ${row2 ? `<div class="p-row2">${row2}</div>` : ''}
@@ -1103,6 +1116,12 @@ function attachTreeEvents(){
   document.querySelectorAll('.person').forEach(el=>{
     el.addEventListener('click', ()=>openPersonModal(el.getAttribute('data-id')));
   });
+  document.querySelectorAll('[data-jumpto]').forEach(el=>{
+    el.addEventListener('click', (e)=>{
+      e.stopPropagation();
+      jumpToPerson(el.getAttribute('data-jumpto'));
+    });
+  });
   document.querySelectorAll('[data-toggle]').forEach(el=>{
     el.addEventListener('click', (e)=>{
       e.stopPropagation();
@@ -1126,6 +1145,14 @@ function attachTreeEvents(){
 // lines always run exactly from a parent's box to each visible child's box —
 // never past the farthest child, and never left dangling when a branch is
 // collapsed (its row is simply skipped).
+function jumpToPerson(id){
+  const el = document.querySelector(`.person[data-id="${id}"]`);
+  if(!el) return;
+  el.scrollIntoView({behavior:'smooth', block:'center', inline:'center'});
+  el.classList.add('same-person-flash');
+  setTimeout(()=>el.classList.remove('same-person-flash'), 900);
+}
+
 function drawConnectors(){
   const svg = document.getElementById('connector-svg');
   const treeEl = document.getElementById('tree');
@@ -1342,7 +1369,8 @@ function openPersonModal(id){
         <button id="add-child-btn">+ Add Child</button>
         ${canAddParent ? `<button id="add-parent-btn">+ Add Parent</button>` : ''}
         ${divorceControlsHTML}
-        <button id="link-person-btn">Link to Existing Person…</button>
+                <button id="link-person-btn">Link to Existing Person…</button>
+        <button id="link-same-person-btn">${p.samePersonId ? 'Unlink Same-Person' : 'Link to Same Person (Cousin Marriage)…'}</button>
         <button id="remove-person-btn" class="danger" ${canRemove?'':'disabled title="Cannot remove: this person still has children in the tree"'}>Remove Person</button>
       </div>
       <div class="fa-label" style="margin-top:10px;">Use "Link to Existing Person" when this record and another record in the tree are actually the same individual (e.g. someone who married in and whose own birth family is already entered elsewhere) — it merges the two into one.</div>
@@ -1511,12 +1539,85 @@ function openPersonModal(id){
       };
     });
 
-    const linkBtn = document.getElementById('link-person-btn');
+        const linkBtn = document.getElementById('link-person-btn');
     if(linkBtn) linkBtn.onclick = ()=>{
       readFormIntoPerson();
       openLinkPickerModal(id);
     };
+
+    const sameLinkBtn = document.getElementById('link-same-person-btn');
+    if(sameLinkBtn) sameLinkBtn.onclick = async ()=>{
+      readFormIntoPerson();
+      if(p.samePersonId){
+        // Unlink both sides
+        const other = people[p.samePersonId];
+        if(other && other.samePersonId === id) other.samePersonId = null;
+        p.samePersonId = null;
+        await saveAllData();
+        closeModal();
+        renderTree();
+        openPersonModal(id);
+      }else{
+        openSamePersonPickerModal(id);
+      }
+    };
   }
+}
+
+function openSamePersonPickerModal(currentId){
+  const overlay = document.createElement('div');
+  overlay.className = 'overlay';
+  overlay.id = 'same-link-modal';
+  overlay.innerHTML = `
+    <div class="modal">
+      <button class="close-x" id="same-link-close">✕</button>
+      <h2>Link to Same Person</h2>
+      <div class="sub">Use this for cousin marriages — when the SAME person appears twice in the tree
+      (once under their own birth family, once married into another spot). Unlike "Link to Existing
+      Person", this does NOT delete or merge anything — both boxes stay, and a small ↔ badge lets
+      viewers jump between them.</div>
+      <input type="text" id="same-link-search" placeholder="Search a name..." style="width:100%; padding:9px 10px; border:1px solid var(--line); border-radius:6px; font-family:inherit; font-size:14px;">
+      <div id="same-link-results" style="margin-top:14px; max-height:280px; overflow-y:auto;"></div>
+      <div class="modal-actions"><button id="same-link-cancel">Cancel</button></div>
+    </div>
+  `;
+  document.body.appendChild(overlay);
+  document.getElementById('same-link-close').onclick = ()=>overlay.remove();
+  document.getElementById('same-link-cancel').onclick = ()=>overlay.remove();
+  overlay.addEventListener('click', (e)=>{ if(e.target===overlay) overlay.remove(); });
+
+  function renderResults(q){
+    const box = document.getElementById('same-link-results');
+    const matches = Object.values(people)
+      .filter(x=>x.id !== currentId)
+      .filter(x=>{
+        if(!q) return false;
+        const hay = [x.nickname,x.realName,x.middleName,x.lastName].join(' ').toLowerCase();
+        return hay.includes(q.toLowerCase());
+      })
+      .slice(0, 20);
+    if(!q){ box.innerHTML = `<div style="color:var(--muted); font-size:13px;">Start typing a name to search.</div>`; return; }
+    if(!matches.length){ box.innerHTML = `<div style="color:var(--muted); font-size:13px;">No matches.</div>`; return; }
+    box.innerHTML = matches.map(m=>`
+      <div class="link-result" data-target="${m.id}" style="padding:9px 10px; border:1px solid var(--line); border-radius:6px; margin-bottom:6px; cursor:pointer;">
+        <strong>${escAttr(displayName(m))}</strong>
+      </div>
+    `).join('');
+    box.querySelectorAll('.link-result').forEach(el=>{
+      el.addEventListener('click', async ()=>{
+        const targetId = el.getAttribute('data-target');
+        people[currentId].samePersonId = targetId;
+        people[targetId].samePersonId = currentId;
+        await saveAllData();
+        overlay.remove();
+        closeModal();
+        renderTree();
+        openPersonModal(currentId);
+      });
+    });
+  }
+  document.getElementById('same-link-search').addEventListener('input', (e)=>renderResults(e.target.value.trim()));
+  renderResults('');
 }
 function openLinkPickerModal(currentId){
   const overlay = document.createElement('div');
