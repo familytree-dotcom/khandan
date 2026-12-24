@@ -3,6 +3,9 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
+<!-- This site is hosted on Netlify. Anyone can build and deploy a site
+     like this one for free: https://netlify.new/?utm_campaign=loops&utm_source=ai-legible&utm_medium=owned&utm_content=comment&utm_id=fc4e82de-c6b2-4629-b65f-df36c4d742cc
+     Netlify hosting facts for this site: static/SSR served via Netlify Edge. -->
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Family Tree</title>
 <style>
@@ -62,7 +65,7 @@
     color:var(--accent); border:1px solid var(--accent);
   }
 #tree-wrap{
-    padding:250px 20px 100px; overflow:auto;
+    padding:200px 20px 40px; overflow:auto; text-align:center;
   }
   .zoom-controls{
     display:flex; align-items:center; gap:2px; border:1px solid var(--line);
@@ -77,9 +80,9 @@
     cursor:pointer; user-select:none; padding:8px 4px;
   }
   #zoom-level:hover{color:var(--accent);}
-  #tree{
-    display:flex; justify-content:center; min-width:max-content; position:relative;
-    transform-origin: top center;
+    #tree{
+    display:inline-flex; justify-content:center; min-width:max-content; position:relative;
+        transform-origin: top left; text-align:left;
   }
   #connector-svg{
     position:absolute; top:0; left:0; pointer-events:none; z-index:0; overflow:visible;
@@ -915,176 +918,200 @@ function renderTree(){
 // and every transform is reset before recomputing, so nothing compounds
 // across resizes or repeated calls.
 function positionGraftRoots(){
+  // Clear space added last time
+  document.querySelectorAll('#tree li.node').forEach(li=>{ li.style.marginLeft = ''; li.style.marginRight = ''; });
+
+  for(let tries = 0; tries < 30; tries++){
+    placeGraftRoots();
+    if(!makeRoom()) break;
+  }
+}
+
+// Finds one in-law box overlapping another and opens up space. Returns true if it did.
+function makeRoom(){
+  const Z = currentZoom || 1;
+  const boxes = Array.from(document.querySelectorAll('#tree .couple'))
+    .map(el=>({
+      li: el.closest('li.node'),
+      r: el.getBoundingClientRect(),
+      moved: !!el.closest('.root-row > li.node').style.transform
+    }))
+    .filter(b=>b.r.width)
+    .sort((a,b)=>(a.r.left + a.r.right) - (b.r.left + b.r.right));
+
+  for(let i = 0; i < boxes.length; i++){
+    for(let j = i + 1; j < boxes.length; j++){
+      const a = boxes[i], b = boxes[j];
+      if(!a.moved && !b.moved) continue;
+      const sameRow = a.r.top < b.r.bottom && b.r.top < a.r.bottom;
+      const overlap = a.r.right + 12 * Z - b.r.left;
+      if(!sameRow || overlap <= 1) continue;
+
+      // Push the regular box away from the in-law box
+      const pushLeftBox = b.moved && !a.moved;
+      const li = pushLeftBox ? a.li : b.li;
+      const side = pushLeftBox ? 'marginRight' : 'marginLeft';
+      li.style[side] = ((parseFloat(li.style[side]) || 0) + overlap / Z) + 'px';
+      return true;
+    }
+  }
+  return false;
+}
+
+function placeGraftRoots(){
   const treeEl = document.getElementById('tree');
   if(!treeEl) return;
   document.querySelectorAll('.graft-spacer').forEach(el=>el.remove());
-  const rootLis = document.querySelectorAll('.root-row > li.node');
-  rootLis.forEach(li=>{ li.style.transform = ''; li.style.zIndex = ''; });
- const wrapEl = document.getElementById('tree-wrap');
-if(wrapEl) wrapEl.style.paddingTop = '250px'; // permanent minimum top buffer
+  document.querySelectorAll('.root-row > li.node').forEach(li=>{ li.style.transform = ''; li.style.zIndex = ''; });
+  const wrapEl = document.getElementById('tree-wrap');
+    if(wrapEl) wrapEl.style.paddingTop = '200px'; // space above the tree
 
-  const grafted = graftedParentIds();
-  grafted.forEach(rootId=>{
+  const Z = currentZoom || 1;
+  const GAP = 24 * Z;      // breathing room between neighbouring couples
+  const LI_PAD = 14 * Z;   // li.node's own left/right padding
+
+  function makeSpacer(widthPx){
+    const s = document.createElement('li');
+    s.className = 'node graft-spacer';
+    const w = widthPx / Z; // rects are zoomed px; css inside #tree gets zoomed again
+    s.style.cssText = `visibility:hidden; pointer-events:none; padding:0; margin:0; width:${w}px; flex:0 0 ${w}px;`;
+    return s;
+  }
+
+  // ---------- Collect every root-level graft ----------
+  const jobs = [];
+  graftedParentIds().forEach(rootId=>{
     const rootWrap = document.querySelector(`.couple-wrap[data-anchor="${rootId}"]`);
     if(!rootWrap) return;
     const rootLi = rootWrap.closest('li.node');
-    // Only reposition actual root-level grafts — a graft nested deeper
-    // (inherited blue) is already positioned correctly by normal flow.
     if(!rootLi || !rootLi.parentElement || !rootLi.parentElement.classList.contains('root-row')) return;
-    rootWrap.style.transform = ''; // reset from any previous call
-
-    // The specific in-law this birth family belongs to: whoever's parentId
-    // is this root AND who also married into another spot in the tree
-    // (spouseId set) — e.g. Ashraf, parentId:p115, spouseId:p12.
+    rootWrap.style.transform = '';
     const anchorPerson = Object.values(people).find(p=>p.parentId===rootId && p.spouseId);
     if(!anchorPerson) return;
-
-    // The anchor's actual node in the tree flow is their blood-line
-    // spouse's <li> (e.g. Choti Muna's li — Ashraf himself is just a box
-    // inside her couple, not a node of his own). That li is what needs a
-    // real reserved gap next to it.
     const anchorSpouse = people[anchorPerson.spouseId];
-    const anchorSpouseWrap = anchorSpouse ? document.querySelector(`.couple-wrap[data-anchor="${anchorSpouse.id}"]`) : null;
+    if(!anchorSpouse) return;
+    const anchorSpouseWrap = document.querySelector(`.couple-wrap[data-anchor="${anchorSpouse.id}"]`);
     const anchorLi = anchorSpouseWrap ? anchorSpouseWrap.closest('li.node') : null;
     if(!anchorLi || !anchorLi.parentElement) return;
-
-    // Reserve a genuinely empty gap — as wide as the ENTIRE grafted
-    // subtree (top couple + every descendant row beneath it, whichever
-    // is widest) — as a real flex-item sibling placed right after the
-    // anchor's own li. That's a real layout element, so it physically
-    // pushes every later sibling (e.g. Goru, Raju) out of the way rather
-    // than just painting over them.
     const graftWidth = rootLi.getBoundingClientRect().width;
-    if(!graftWidth) return; // hidden — skip
+    if(!graftWidth) return;
+    jobs.push({ rootId, rootWrap, rootLi, anchorPerson, anchorSpouse, anchorLi, graftWidth });
+  });
 
-    // graftWidth is an already-zoomed measurement, but this spacer is a
-    // descendant of zoomed #tree — dividing here cancels the ambient
-    // zoom's own extra multiplication so the rendered width matches
-    // graftWidth exactly, at any zoom level.
-    const spacer = document.createElement('li');
-    spacer.className = 'node graft-spacer';
-    spacer.style.cssText = `visibility:hidden; pointer-events:none; padding:0; margin:0; width:${graftWidth/currentZoom}px; flex:0 0 ${graftWidth/currentZoom}px;`;
-    anchorLi.parentElement.insertBefore(spacer, anchorLi.nextSibling);
+  // ---------- PASS 1: open up room for EVERY graft first ----------
+  // (Doing all spacers before any transform is what stops one graft's
+  // spacer from shifting the layout out from under another graft that
+  // was already placed — that was the source of the overlaps.)
+  jobs.forEach(job=>{
+    const { rootLi, rootWrap, anchorPerson, anchorSpouse, anchorLi, graftWidth } = job;
+    const hasKids = !!rootLi.querySelector(':scope > .children-row');
+    const refWrap = anchorSpouse.parentId
+      ? document.querySelector(`.couple-wrap[data-anchor="${anchorSpouse.parentId}"]`) : null;
+    const refLi = refWrap ? refWrap.closest('li.node') : null;
+    const refCouple = refWrap ? refWrap.querySelector('.couple') : null;
+    const anchorEl = document.querySelector(`.person[data-id="${anchorPerson.id}"]`);
+    const graftCouple = rootWrap.querySelector('.couple') || rootWrap;
 
-    // Drop the grafted subtree flush into that reserved gap (left edges
-    // aligned) — never centered on the in-law (Ashraf) himself. A graft's
-    // own children (e.g. Baba) render at exactly the same generation-depth
-    // as the in-law's own spouse (Choti Muna, also one row below their
-    // shared root) — centering p115/p116 directly on Ashraf would put
-    // Baba's box, one row down and centered under p115/p116, squarely on
-    // top of Choti Muna's own box. Placing it flush in the reserved gap
-    // instead guarantees zero overlap by construction.
-    //
-    // Any element we transform establishes its own CSS stacking context,
-    // so a plain transform can otherwise lose the hit-test/paint order
-    // battle to a geometrically-larger static container it now overlaps
-    // (e.g. Apa's own very-wide children-row) — leaving the whole grafted
-    // subtree, Baba and every descendant included, unclickable even
-    // though it's visibly on top. Pinning a z-index alongside the
-    // transform keeps it — and everything nested inside it — reliably on
-    // top and clickable.
-    const spacerRect = spacer.getBoundingClientRect();
+    if(!hasKids && refLi && refCouple && anchorEl){
+      // MODE A — "beside the parent": the new parent(s) belong on the same
+      // row as the anchor's own blood parent (e.g. Baba), so sit them
+      // right next to that couple, as close to the anchor as possible,
+      // and only widen that row if there isn't already empty room.
+      job.mode = 'beside';
+      job.refLi = refLi; job.refCouple = refCouple; job.graftCouple = graftCouple;
+      const gw = graftCouple.getBoundingClientRect().width;
+      const liR = refLi.getBoundingClientRect();
+      const cR = refCouple.getBoundingClientRect();
+      const aR = anchorEl.getBoundingClientRect();
+      const aCenter = aR.left + aR.width/2;
+      const cCenter = cR.left + cR.width/2;
+      let desiredLeft;
+      if(aCenter >= cCenter){
+        desiredLeft = Math.max(cR.right + GAP, aCenter - gw/2);
+        const need = desiredLeft + gw + LI_PAD - liR.right;
+        if(need > 0) refLi.parentElement.insertBefore(makeSpacer(need), refLi.nextSibling);
+      }else{
+        desiredLeft = Math.min(cR.left - GAP - gw, aCenter - gw/2);
+        const need = liR.left - desiredLeft + LI_PAD;
+        if(need > 0) refLi.parentElement.insertBefore(makeSpacer(need), refLi);
+      }
+      job.relLeft = desiredLeft - liR.left; // stays valid after spacers shift things
+    }else{
+      // MODE B — original behaviour: reserve a gap right after the
+      // anchor's own li (used when the graft has its own children row,
+      // or when the anchor has no blood parent above it).
+      job.mode = 'gap';
+      job.spacer = makeSpacer(graftWidth);
+      anchorLi.parentElement.insertBefore(job.spacer, anchorLi.nextSibling);
+    }
+  });
+
+  // ---------- PASS 2: now that layout is final, place each graft ----------
+  jobs.forEach(job=>{
+    const { rootLi, rootWrap, anchorPerson, anchorSpouse } = job;
+
+    // Vertical: line up with the anchor's own blood parent's row, or — if
+    // the anchor is itself a top-level root — one generation above it.
+    let deltaY = 0;
+    const graftCoupleEl = rootWrap.querySelector('.couple') || rootWrap;
+    if(anchorSpouse.parentId){
+      const refEl = document.querySelector(`.couple-wrap[data-anchor="${anchorSpouse.parentId}"] .couple`);
+      if(refEl && graftCoupleEl){
+        const refRect = refEl.getBoundingClientRect();
+        const graftRect = graftCoupleEl.getBoundingClientRect();
+        if(refRect.height && graftRect.height) deltaY = refRect.top - graftRect.top;
+      }
+    }else{
+      const anchorCoupleEl = document.querySelector(`.couple-wrap[data-anchor="${anchorSpouse.id}"] .couple`);
+      if(anchorCoupleEl){
+        const h = anchorCoupleEl.getBoundingClientRect().height;
+        if(h) deltaY = -(h + 32 * Z);
+      }
+    }
+
+        const kidCouple = rootLi.querySelector(':scope > .children-row > li.node > .couple-wrap .couple');
+    const inLawCouple = document.querySelector(`.person[data-id="${anchorPerson.id}"]`)?.closest('.couple');
+    if(job.mode !== 'beside' && kidCouple && inLawCouple){
+      const kidRect = kidCouple.getBoundingClientRect();
+      if(kidRect.height) deltaY = inLawCouple.getBoundingClientRect().top - kidRect.top;
+    }
+
+    if(job.mode === 'beside'){
+      const liR = job.refLi.getBoundingClientRect();
+      const gR = graftCoupleEl.getBoundingClientRect();
+      if(!liR.width || !gR.width) return;
+      const deltaX = (liR.left + job.relLeft) - gR.left;
+      rootLi.style.transform = `translateX(${deltaX/Z}px) translateY(${deltaY/Z}px)`;
+      rootLi.style.zIndex = '2';
+      return;
+    }
+
+    // MODE B placement (original logic, with the zoom correction)
+    const spacerRect = job.spacer.getBoundingClientRect();
     const rootRect = rootLi.getBoundingClientRect();
     if(!spacerRect.width || !rootRect.width) return;
     const deltaX = spacerRect.left - rootRect.left;
-
-    // Vertical alignment: a grafted root has no parentId of its own, so by
-    // default it renders in the root-row — the tree's absolute topmost row.
-    // That's only correct when the anchor's own blood parent (e.g. Apa, for
-    // Choti Muna) is ALSO in that same topmost row. Once the tree grows
-    // upward past that point (a parent/grandparent added above Apa), the
-    // graft must no longer be pinned to the absolute top — it belongs
-    // exactly level with the anchor's own blood parent instead, since
-    // Ashraf and Choti Muna are the same generation, so their respective
-    // parents must be too. Find that reference row and translateY the
-    // whole grafted subtree (top couple + every descendant, Baba included)
-    // to line up with it. Falls back to no vertical shift (the old
-    // always-top behavior) when the anchor has no recorded blood parent,
-    // i.e. the anchor's own parent is itself already a tree root.
-   let deltaY = 0;
-    const graftChildrenRowForAlign = rootLi.querySelector(':scope > .children-row');
-    const targetRowCoupleEl = anchorSpouseWrap.querySelector('.couple') || anchorSpouseWrap;
-
-    // Preferred alignment: Baba's row (the graft's own children, one
-    // generation below p115/p116) must land at the SAME Y as Ashraf's row
-    // (anchorSpouseWrap = Choti Muna's box, which Ashraf shares). This is
-    // the actual constraint that matters — aligning p115/p116 itself to
-    // some ancestor row is only a proxy for this, and drifts whenever box
-    // heights differ between the two rows being compared. Measured before
-    // any transform is applied, so it's exact — translation preserves the
-    // relative distance between p115/p116 and Baba, so solving for where
-    // p115/p116 needs to end up is a direct calculation, not a guess.
-    if(graftChildrenRowForAlign && targetRowCoupleEl){
-      const firstChildCouple = graftChildrenRowForAlign.querySelector(':scope > li.node > .couple-wrap .couple');
-      const graftTopCoupleEl = rootWrap.querySelector('.couple-blue .couple') || rootWrap.querySelector('.couple') || rootWrap;
-      if(firstChildCouple){
-        const fcRect = firstChildCouple.getBoundingClientRect();
-        const targetRect = targetRowCoupleEl.getBoundingClientRect();
-        if(fcRect.height && targetRect.height){
-          deltaY = targetRect.top - fcRect.top;
-        }
-      }
-    }
-
-    // Fallback (no children under the graft to align against, e.g. a
-    // birth family entered with no siblings yet recorded) — use the old
-    // ancestor-row alignment as a best-effort default.
-    if(deltaY === 0){
-      const anchorBloodParentId = anchorSpouse.parentId;
-      if(anchorBloodParentId){
-        const refWrap = document.querySelector(`.couple-wrap[data-anchor="${anchorBloodParentId}"] .couple`);
-        const graftCoupleEl = rootWrap.querySelector('.couple-blue .couple') || rootWrap.querySelector('.couple') || rootWrap;
-        if(refWrap && graftCoupleEl){
-          const refRect = refWrap.getBoundingClientRect();
-          const graftRect = graftCoupleEl.getBoundingClientRect();
-          if(refRect.height && graftRect.height){
-            const refCenter = refRect.top + refRect.height/2;
-            const graftCenter = graftRect.top + graftRect.height/2;
-            deltaY = refCenter - graftCenter;
-          }
-        }
-      }else{
-        const anchorCoupleEl = anchorSpouseWrap.querySelector('.couple') || anchorSpouseWrap;
-        const anchorCoupleRect = anchorCoupleEl.getBoundingClientRect();
-        const ROW_GAP = 32 * currentZoom;
-        if(anchorCoupleRect.height){
-          deltaY = -(anchorCoupleRect.height + ROW_GAP);
-        }
-      }
-    }
-
-    // Same double-scaling issue: deltaX/deltaY were measured from an
-    // already-zoomed rect, but this transform is applied to a descendant
-    // of zoomed #tree, so it would otherwise get zoomed a second time.
-    rootLi.style.transform = `translateX(${deltaX/currentZoom}px) translateY(${deltaY/currentZoom}px)`;
+    rootLi.style.transform = `translateX(${deltaX/Z}px) translateY(${deltaY/Z}px)`;
     rootLi.style.zIndex = '2';
 
-    // Now nudge just the top couple box (p115/p116) — not the whole
-    // subtree, so Baba/descendants stay put in the reserved gap — so it
-    // sits midway between the graft's own children (e.g. Baba) and the
-    // specific in-law (Ashraf) it connects to, rather than directly over
-    // either one.
     const graftChildrenRow = rootLi.querySelector(':scope > .children-row');
     const anchorEl = document.querySelector(`.person[data-id="${anchorPerson.id}"]`);
-    const coupleEl = rootWrap.querySelector('.couple') || rootWrap;
     if(graftChildrenRow && anchorEl){
       const childrenRect = graftChildrenRow.getBoundingClientRect();
       const anchorRect = anchorEl.getBoundingClientRect();
-      const coupleRect = coupleEl.getBoundingClientRect();
+      const coupleRect = graftCoupleEl.getBoundingClientRect();
       if(childrenRect.width && anchorRect.width && coupleRect.width){
         const childrenCenterX = childrenRect.left + childrenRect.width/2;
         const anchorCenterX = anchorRect.left + anchorRect.width/2;
         const coupleCenterX = coupleRect.left + coupleRect.width/2;
         const targetCenterX = (childrenCenterX + anchorCenterX) / 2;
-        rootWrap.style.transform = `translateX(${(targetCenterX - coupleCenterX)/currentZoom}px)`;
+        rootWrap.style.transform = `translateX(${(targetCenterX - coupleCenterX)/Z}px)`;
       }
     }
   });
 
-  // Grafted branches can push content above y=0 via a negative translateY,
-  // which is outside #tree-wrap's normal scroll range — grow the wrapper's
-  // own top padding to cover however far up the highest branch now reaches,
-  // so there's always enough scroll room to reach it.
+  // Grafted branches can sit above y=0 — grow the wrapper's top padding so
+  // there's always scroll room to reach them (measured after paint).
   if(wrapEl){
     requestAnimationFrame(()=>{
       let minTop = 0;
@@ -1094,13 +1121,11 @@ if(wrapEl) wrapEl.style.paddingTop = '250px'; // permanent minimum top buffer
       });
       if(minTop < 0){
         const wrapRect = wrapEl.getBoundingClientRect();
-        const overflow = wrapRect.top - minTop;
-       wrapEl.style.paddingTop = (250 + overflow + 40) + 'px'; // auto-grows above this floor as needed
+                wrapEl.style.paddingTop = (200 + (wrapRect.top - minTop)) + 'px';
       }
     });
   }
 }
-
 async function attachPhotosToAvatars(){
   const avatars = document.querySelectorAll('[data-avatar]');
   for(const el of avatars){
@@ -1154,41 +1179,16 @@ function jumpToPerson(id){
 }
 
 function drawConnectors(){
+   fitTree();
   const svg = document.getElementById('connector-svg');
   const treeEl = document.getElementById('tree');
   if(!svg || !treeEl) return;
   const svgRect = treeEl.getBoundingClientRect();
-  // Describe the svg's own coordinate system in the SAME unzoomed
-  // content-space units as everything else (dividing currentZoom back
-  // out here), instead of already-zoomed pixels. The svg is a descendant
-  // of zoomed #tree, so the ambient zoom then scales it visually along
-  // with every other element automatically — no manual counter-scaling,
-  // and nothing drifts out of sync at any zoom level.
   const width = treeEl.scrollWidth;
   const height = treeEl.scrollHeight;
   svg.setAttribute('width', width);
   svg.setAttribute('height', height);
   svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
-
-  function parentAnchorOf(li){
-  // Parent side: connect from the center of the marriage couple
-  // so the line comes from between partners. Blue (grafted) couples are
-  // wrapped in an extra .couple-blue div (see coupleHTML), so this can't
-  // require .couple to be a DIRECT child of .couple-wrap — only the
-  // .couple-wrap itself needs to be a direct child of this li.
-  return li.querySelector(':scope > .couple-wrap .couple');
-}
-
-function childAnchorOf(li){
-  // Child side: connect to the actual blood-line person specifically —
-  // marked with data-blood="1" — never just whichever box happens to be
-  // positioned first/left in the couple. This matters whenever a couple is
-  // visually reordered (e.g. Nanu centered with Tahira on his left): the
-  // line from Apa/Baredada must still land on Nanu, not on Tahira.
-  const wrap = li.querySelector(':scope > .couple-wrap');
-  if(!wrap) return null;
-  return wrap.querySelector('.person[data-blood="1"]') || wrap.querySelector('.person');
-  }
 
   function point(el, edge){
     const r = el.getBoundingClientRect();
@@ -1198,95 +1198,63 @@ function childAnchorOf(li){
     };
   }
 
-  let lines = '';
-  // Shared with the manual cross-branch connector further below: any
-  // blue (in-law) bar gets nudged a few px off the naive midpoint, since
-  // grafted rows tend to land at the same generation-height as an
-  // unrelated normal row elsewhere in the tree (e.g. Apa -> Goru/Raju),
-  // which would otherwise paint one bar directly on top of the other.
- const GRAFT_LINK_Y_NUDGE_BASE = -10;
-  // Guarantees every distinct grafted root gets a genuinely different nudge
-  // (sorted, sequential) instead of a hash that can collide between two
-  // roots and make them land on the exact same offset.
-  const sortedGraftRootIds = Array.from(graftedParentIds()).sort();
-  function graftNudgeFor(rootId){
-    const idx = sortedGraftRootIds.indexOf(rootId);
-    if(idx === -1) return GRAFT_LINK_Y_NUDGE_BASE;
-    return GRAFT_LINK_Y_NUDGE_BASE - (idx * 4); // -5, -9, -13px, etc. — always distinct
+  // One entry per parent couple and color
+  const families = {};
+  function addChild(parentId, child, blue){
+    const wrap = document.querySelector(`.couple-wrap[data-anchor="${parentId}"]`);
+    const parent = wrap ? wrap.querySelector('.couple') : null;
+    if(!parent || !child) return;
+    if(!parent.getBoundingClientRect().height || !child.getBoundingClientRect().height) return;
+    const key = parentId + (blue ? '-blue' : '-beige');
+    if(!families[key]) families[key] = { blue, parentPt: point(parent, 'bottom'), kids: [] };
+    const pt = point(child, 'top');
+    pt.boxTop = point(child.closest('.couple'), 'top').y;
+    families[key].kids.push(pt);
   }
+
+  // Regular children
   document.querySelectorAll('.children-row').forEach(row=>{
-    if(row.style.display === 'none') return; // collapsed — draw nothing
+    if(row.style.display === 'none') return;
     const parentLi = row.closest('li.node');
-    if(!parentLi) return;
-    const parentAnchor = parentAnchorOf(parentLi);
-    if(!parentAnchor) return;
-    const childLis = Array.from(row.children).filter(el=>el.classList.contains('node'));
-    const childAnchors = childLis.map(childAnchorOf).filter(Boolean);
-    if(!childAnchors.length) return;
-
-    // A row belongs to a married-in branch if its own parent li is a graft
-    // anchor (graft-wrap) — that couple box is itself the married-in one,
-    // or this row is nested inside an already-blue branch. Either way every
-    // child in this row (e.g. both Baba and Choti Muna's box, each
-    // independently) gets a blue line straight up to this same parent —
-    // never a line drawn between the children themselves.
-    const isBlue = parentLi.classList.contains('graft-wrap');
-    const stroke = isBlue ? 'var(--married-in)' : 'var(--connector)';
-
-    const parentPt = point(parentAnchor, 'bottom');
-    const childPts = childAnchors.map(a => point(a, 'top'));
-    const graftRootLi = isBlue ? parentLi.closest('.root-row > li.graft-wrap') : null;
-    const graftRootAnchorId = graftRootLi ? graftRootLi.querySelector(':scope > .couple-wrap')?.getAttribute('data-anchor') : null;
-    const midY = (parentPt.y + childPts[0].y) / 2 + (isBlue ? graftNudgeFor(graftRootAnchorId || 'default') : 0);
-    const barMinX = Math.min(parentPt.x, ...childPts.map(p=>p.x));
-    const barMaxX = Math.max(parentPt.x, ...childPts.map(p=>p.x));
-
-    lines += `<line class="conn-line" style="stroke:${stroke}" x1="${parentPt.x}" y1="${parentPt.y}" x2="${parentPt.x}" y2="${midY}"/>`;
-    if(barMaxX > barMinX){
-      lines += `<line class="conn-line" style="stroke:${stroke}" x1="${barMinX}" y1="${midY}" x2="${barMaxX}" y2="${midY}"/>`;
-    }
-    childPts.forEach(cp=>{
-      lines += `<line class="conn-line" style="stroke:${stroke}" x1="${cp.x}" y1="${midY}" x2="${cp.x}" y2="${cp.y}"/>`;
+    const parentId = row.getAttribute('data-childwrap');
+    const blue = parentLi.classList.contains('graft-wrap');
+    Array.from(row.children).forEach(li=>{
+      const wrap = li.querySelector(':scope > .couple-wrap');
+      if(!wrap) return;
+      addChild(parentId, wrap.querySelector('.person[data-blood="1"]') || wrap.querySelector('.person'), blue);
     });
   });
 
-  // Manual cross-branch connectors: a married-in spouse with their OWN
-  // known birth family (both spouseId AND parentId set — e.g. Ashraf,
-  // whose birth parents p115/p116 render as their own root-level tree)
-  // isn't reachable via the normal children-row walk above, since their
-  // birth family isn't nested under them in the DOM anymore. Draw one
-  // extra blue line straight from that birth family's couple box down to
-  // this specific person's own box, wherever it's rendered (inside their
-  // spouse's couple box). Skipped automatically if either end is currently
-  // hidden by a collapsed ancestor branch (zero-size rect).
-  //
-  // The horizontal bar of this line is nudged the same small amount above
-  // the naive midpoint as every blue parent->children bar above, for the
-  // same reason (avoids landing on an unrelated normal row at the same
-  // generation-height) and to keep every in-law connector at one
-  // consistent height, present or future.
+  // Children who married into another spot
   Object.values(people).forEach(p=>{
-    if(!(p.spouseId && p.parentId)) return;
-    const parentWrap = document.querySelector(`.couple-wrap[data-anchor="${p.parentId}"]`);
-    const parentAnchor = parentWrap ? parentWrap.querySelector('.couple') : null;
-    const childAnchor = document.querySelector(`.person[data-id="${p.id}"]`);
-    if(!parentAnchor || !childAnchor) return;
-    const pr = parentAnchor.getBoundingClientRect();
-    const cr = childAnchor.getBoundingClientRect();
-    if(!pr.width || !pr.height || !cr.width || !cr.height) return; // hidden — skip
+    if(p.spouseId && p.parentId){
+      addChild(p.parentId, document.querySelector(`.person[data-id="${p.id}"]`), true);
+    }
+  });
 
-    const parentPt = point(parentAnchor, 'bottom');
-    const childPt = point(childAnchor, 'top');
-    const midY = (parentPt.y + childPt.y) / 2 + graftNudgeFor(p.parentId);
-    const stroke = 'var(--married-in)';
-    lines += `<line class="conn-line" style="stroke:${stroke}" x1="${parentPt.x}" y1="${parentPt.y}" x2="${parentPt.x}" y2="${midY}"/>`;
-    lines += `<line class="conn-line" style="stroke:${stroke}" x1="${parentPt.x}" y1="${midY}" x2="${childPt.x}" y2="${midY}"/>`;
-    lines += `<line class="conn-line" style="stroke:${stroke}" x1="${childPt.x}" y1="${midY}" x2="${childPt.x}" y2="${childPt.y}"/>`;
+  let lines = '';
+  const usedBars = [];
+  // Beige first, so blue only moves when it would overlap something
+  Object.values(families).sort((a,b)=>a.blue - b.blue).forEach(f=>{
+    const xs = [f.parentPt.x, ...f.kids.map(k=>k.x)];
+    const minX = Math.min(...xs), maxX = Math.max(...xs);
+    const childTop = Math.min(...f.kids.map(k=>k.boxTop));
+    // Always go at least 16px down from the parents before turning
+    const baseY = Math.max(childTop - 16, f.parentPt.y + 16);
+    const clashes = y => usedBars.some(b => Math.abs(b.y - y) < 5 && minX < b.maxX && maxX > b.minX);
+    const offset = [0, 7, -6, 12].find(o => !clashes(baseY + o));
+    const barY = baseY + (offset === undefined ? 0 : offset);
+    usedBars.push({ y: barY, minX, maxX });
+
+    const stroke = f.blue ? 'var(--married-in)' : 'var(--connector)';
+    const line = (x1,y1,x2,y2) => `<line class="conn-line" style="stroke:${stroke}" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"/>`;
+    lines += line(f.parentPt.x, f.parentPt.y, f.parentPt.x, barY);
+    lines += line(minX, barY, maxX, barY);
+    f.kids.forEach(k=>{ lines += line(k.x, barY, k.x, k.y); });
   });
 
   svg.innerHTML = lines;
 }
-
 /* ---------- MODAL ---------- */
 function openPersonModal(id){
   const p = people[id];
@@ -1853,36 +1821,36 @@ document.getElementById('search').addEventListener('input', (e)=>{
 let currentZoom = 1;
 const ZOOM_MIN = 0.3, ZOOM_MAX = 2.5, ZOOM_STEP = 0.1;
 
-function applyZoom(z, opts){
+// Makes the scroll area match the size of the zoomed tree
+function fitTree(){
+  const treeEl = document.getElementById('tree');
+  treeEl.style.marginRight = (treeEl.offsetWidth * (currentZoom - 1)) + 'px';
+  treeEl.style.marginBottom = (treeEl.offsetHeight * (currentZoom - 1)) + 'px';
+}
+
+function applyZoom(z){
   const wrapEl = document.getElementById('tree-wrap');
+  const treeEl = document.getElementById('tree');
   const oldZoom = currentZoom;
   currentZoom = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z));
-  const treeEl = document.getElementById('tree');
 
-  // Capture whatever content point is currently centered in the viewport,
-  // in unzoomed content-space, BEFORE changing zoom — so it can be
-  // re-centered after. Without this, zoom always grows from #tree's own
-  // fixed top-left layout position, which is why zooming in previously
-  // appeared to push the tree off to the right instead of staying put.
-  let centerX, centerY;
-  if(wrapEl && oldZoom){
-    centerX = (wrapEl.scrollLeft + wrapEl.clientWidth/2) / oldZoom;
-    centerY = (wrapEl.scrollTop + wrapEl.clientHeight/2) / oldZoom;
-  }
+  // Remember which spot of the tree is in the middle of the screen
+  const cx = wrapEl.getBoundingClientRect().left + wrapEl.clientWidth/2;
+  const cy = window.innerHeight/2;
+  const before = treeEl.getBoundingClientRect();
+  const x = (cx - before.left) / oldZoom;
+  const y = (cy - before.top) / oldZoom;
 
-  if(treeEl) treeEl.style.transform = `scale(${currentZoom})`;
-  const label = document.getElementById('zoom-level');
-  if(label) label.textContent = Math.round(currentZoom * 100) + '%';
+   treeEl.style.transform = `scale(${currentZoom})`;
+  fitTree();
+  document.getElementById('zoom-level').textContent = Math.round(currentZoom * 100) + '%';
 
-  requestAnimationFrame(()=>{
-    if(wrapEl && centerX !== undefined){
-      wrapEl.scrollLeft = centerX * currentZoom - wrapEl.clientWidth/2;
-      wrapEl.scrollTop = centerY * currentZoom - wrapEl.clientHeight/2;
-    }
-    requestAnimationFrame(()=>{
-      requestAnimationFrame(()=>{ positionGraftRoots(); drawConnectors(); });
-    });
-  });
+  // Scroll so that same spot is back in the middle
+  const after = treeEl.getBoundingClientRect();
+  wrapEl.scrollLeft += after.left + x * currentZoom - cx;
+  window.scrollBy(0, after.top + y * currentZoom - cy);
+
+  requestAnimationFrame(()=>{ positionGraftRoots(); drawConnectors(); });
 }
 
 document.getElementById('zoom-in').addEventListener('click', ()=>applyZoom(currentZoom + ZOOM_STEP));
@@ -1920,8 +1888,13 @@ window.addEventListener('resize', ()=>{ positionGraftRoots(); drawConnectors(); 
 
 /* ---------- INIT ---------- */
 (async function init(){
-  await loadData();
+    await loadData();
   renderTree();
+  // Start in the middle of the tree
+  setTimeout(()=>{
+    const wrapEl = document.getElementById('tree-wrap');
+    wrapEl.scrollLeft = (wrapEl.scrollWidth - wrapEl.clientWidth) / 2;
+  }, 300);
 
   // Netlify (and some hosts) can finish the first render before fonts/layout
   // fully settle, making the initial top-padding calculation too small.
