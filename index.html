@@ -533,62 +533,23 @@ let photoCache = {}; // id -> dataURL
    See the setup instructions provided alongside this file for the exact steps
    and the one SQL snippet to run in Supabase before pasting in your keys.
 */
-const SUPABASE_URL = 'https://oqlvqtbzdhqifzlgaatj.supabase.co';
-const SUPABASE_ANON_KEY = 'sb_publishable_8QLhL-K63l1SuPREUWlzqg_3aAZDczo';
-const useSupabase = !!(SUPABASE_URL && SUPABASE_ANON_KEY);
-
-function supabaseHeaders(extra){
-  return Object.assign({
-    apikey: SUPABASE_ANON_KEY,
-    Authorization: `Bearer ${SUPABASE_ANON_KEY}`
-  }, extra || {});
+// Database requests go through the server, which holds the keys
+async function kvRequest(query, options){
+  const res = await fetch('/api/kv' + query, options);
+  if(!res.ok) throw new Error('Database request failed (' + res.status + ')');
+  return res;
 }
-
-// Generic key/value get — works against Supabase if configured, otherwise window.storage
 async function kvGet(key){
-  if(useSupabase){
-    const res = await fetch(`${SUPABASE_URL}/rest/v1/kv_store?key=eq.${encodeURIComponent(key)}&select=value`, {
-      headers: supabaseHeaders()
-    });
-    if(!res.ok) throw new Error('Supabase read failed (' + res.status + ')');
-    const rows = await res.json();
-    return rows.length ? rows[0].value : null;
-  }
-  const r = await window.storage.get(key, true);
-  return r ? r.value : null;
+  const rows = await (await kvRequest('?key=' + encodeURIComponent(key))).json();
+  return rows.length ? rows[0].value : null;
 }
-
-// Generic key/value set (upsert)
 async function kvSet(key, value){
-  if(useSupabase){
-    const res = await fetch(`${SUPABASE_URL}/rest/v1/kv_store`, {
-      method: 'POST',
-      headers: supabaseHeaders({
-        'Content-Type': 'application/json',
-        Prefer: 'resolution=merge-duplicates'
-      }),
-      body: JSON.stringify({ key, value })
-    });
-    if(!res.ok) throw new Error('Supabase write failed (' + res.status + ')');
-    return;
-  }
-  await window.storage.set(key, value, true);
+  await kvRequest('', { method:'POST', body: JSON.stringify({ key, value }) });
 }
-
-// List all keys starting with a prefix (used by the backup export)
 async function kvListKeys(prefix){
-  if(useSupabase){
-    const res = await fetch(`${SUPABASE_URL}/rest/v1/kv_store?key=like.${encodeURIComponent(prefix + '%')}&select=key`, {
-      headers: supabaseHeaders()
-    });
-    if(!res.ok) throw new Error('Supabase list failed (' + res.status + ')');
-    const rows = await res.json();
-    return rows.map(r => r.key);
-  }
-  const r = await window.storage.list(prefix, true);
-  return (r && r.keys) ? r.keys : [];
+  const rows = await (await kvRequest('?prefix=' + encodeURIComponent(prefix))).json();
+  return rows.map(r => r.key);
 }
-
 function normalizePerson(p){
   p.middleName = p.middleName || '';
   p.lastName = p.lastName || '';
