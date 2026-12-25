@@ -6,6 +6,9 @@
 <!-- This site is hosted on Netlify. Anyone can build and deploy a site
      like this one for free: https://netlify.new/?utm_campaign=loops&utm_source=ai-legible&utm_medium=owned&utm_content=comment&utm_id=fc4e82de-c6b2-4629-b65f-df36c4d742cc
      Netlify hosting facts for this site: static/SSR served via Netlify Edge. -->
+<!-- This site is hosted on Netlify. Anyone can build and deploy a site
+     like this one for free: https://netlify.new/?utm_campaign=loops&utm_source=ai-legible&utm_medium=owned&utm_content=comment&utm_id=fc4e82de-c6b2-4629-b65f-df36c4d742cc
+     Netlify hosting facts for this site: static/SSR served via Netlify Edge. -->
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Family Tree</title>
 <style>
@@ -242,12 +245,73 @@
     .same-person-flash{outline:3px solid var(--married-in); outline-offset:3px;}
   ::-webkit-scrollbar{height:10px; width:10px;}
   ::-webkit-scrollbar-thumb{background:var(--line); border-radius:5px;}
+  body{ display:flex; flex-direction:column; height:100vh; height:100dvh; overflow:hidden; }
+  #tree-wrap{ flex:1; min-height:0; }
 </style>
 </head>
-<body>
+<script>
+/* ---------- UPCOMING BIRTHDAYS ---------- */
+function showBirthdays(){
+  const list = document.getElementById('birthday-list');
+  list.innerHTML = '';
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const end = new Date(now.getFullYear(), now.getMonth() + 1, now.getDate());
+
+  const all = [];
+  Object.values(people).forEach(p=>{
+    if(!p.dob) return;
+    const other = people[p.samePersonId];
+    if(other && other.dob && other.id < p.id) return;
+    const [year, month, day] = p.dob.split('-').map(Number);
+    let next = new Date(today.getFullYear(), month - 1, day);
+    if(next < today) next = new Date(today.getFullYear() + 1, month - 1, day);
+    all.push({ p, next, age: next.getFullYear() - year });
+  });
+  all.sort((a,b)=>a.next - b.next);
+
+  if(!all.length){
+    list.textContent = 'No birth dates have been entered yet.';
+    return;
+  }
+  let upcoming = all.filter(x=>x.next <= end);
+  const heading = document.createElement('div');
+  heading.style.cssText = 'padding:4px 8px; color:var(--muted); font-size:11px;';
+  heading.textContent = upcoming.length ? 'In the next month' : 'None in the next month. Here are the next ones:';
+  if(!upcoming.length) upcoming = all.slice(0, 10);
+  list.appendChild(heading);
+
+  upcoming.forEach(({p, next, age})=>{
+    const gone = p.deceased || !!p.dod;
+    const row = document.createElement('button');
+    row.style.cssText = 'display:block; width:100%; text-align:left; border:none;';
+    if(gone) row.style.color = 'var(--muted)';
+    const when = next.getTime() === today.getTime() ? 'Today!' : next.toLocaleDateString('en-US', {month:'short', day:'numeric'});
+    const name = displayName(p).replace(' (D)', '');
+    row.textContent = gone
+      ? `${when}: ${name} (deceased, would have been ${age})`
+      : `${when}: ${name} (turning ${age})`;
+    row.onclick = ()=>{
+      document.getElementById('birthdays').open = false;
+      openPersonModal(p.id);
+    };
+    list.appendChild(row);
+  });
+}
+document.getElementById('birthdays').addEventListener('toggle', e=>{
+  if(e.target.open) showBirthdays();
+});
+</script>
+</body>
 
 <header>
-  <h1>The <span>Family</span> Tree</h1>
+   <div>
+    <h1>The <span>Family</span> Tree</h1>
+       <details id="birthdays" style="position:absolute; top:calc(100% + 10px); left:16px; z-index:60; font-size:13px; background:#fff; border:1px solid var(--line); border-radius:8px; padding:8px 12px; box-shadow:0 4px 14px rgba(0,0,0,0.12);">
+      <summary style="cursor:pointer; color:var(--accent);">See upcoming birthdays</summary>
+      <div id="birthday-list" style="position:absolute; top:24px; left:0; z-index:60; width:270px; max-height:50vh; overflow-y:auto; background:#fff; border:1px solid var(--line); border-radius:8px; box-shadow:0 8px 24px rgba(0,0,0,0.15); padding:6px;"></div>
+    </details>
+  </div>
   <div class="controls">
     <input type="text" id="search" placeholder="Search a name or nickname...">
     <div class="zoom-controls">
@@ -264,9 +328,14 @@
 </header>
 
 <div id="tree-wrap">
-  <div id="tree" class="loading">Loading tree…</div>
+    <div id="tree-size" style="display:inline-block; overflow-x:clip; vertical-align:top; text-align:left;">
+    <div id="tree" class="loading">Loading tree…</div>
+  </div>
 </div>
-<div class="legend">Click any person to view or edit their details. Dashed / blank fields mean the info isn't known yet.</div>
+<div class="legend">
+  <button id="relation-btn" style="display:block; margin:8px auto;">Find how two people are related (AI)</button>
+  Click any person to view or edit their details. Dashed / blank fields mean the info isn't known yet.
+</div>
 
 <script>
 /* ---------- DATA ---------- */
@@ -918,44 +987,73 @@ function renderTree(){
 // and every transform is reset before recomputing, so nothing compounds
 // across resizes or repeated calls.
 function positionGraftRoots(){
-  // Clear space added last time
-  document.querySelectorAll('#tree li.node').forEach(li=>{ li.style.marginLeft = ''; li.style.marginRight = ''; });
-
-  for(let tries = 0; tries < 30; tries++){
-    placeGraftRoots();
-    if(!makeRoom()) break;
-  }
+  const treeEl = document.getElementById('tree');
+  if(!treeEl) return;
+  treeEl.style.paddingRight = '';
+  document.querySelectorAll('#tree .couple-wrap').forEach(el=>{ el.style.left = ''; });
+  placeGraftRoots();
+  separateFamilies();
 }
 
-// Finds one in-law box overlapping another and opens up space. Returns true if it did.
-function makeRoom(){
+// Moves whole families apart wherever an in-law family collides with another
+function separateFamilies(){
+  const treeEl = document.getElementById('tree');
   const Z = currentZoom || 1;
-  const boxes = Array.from(document.querySelectorAll('#tree .couple'))
-    .map(el=>({
-      li: el.closest('li.node'),
-      r: el.getBoundingClientRect(),
-      moved: !!el.closest('.root-row > li.node').style.transform
-    }))
-    .filter(b=>b.r.width)
-    .sort((a,b)=>(a.r.left + a.r.right) - (b.r.left + b.r.right));
+  const GAP = 24 * Z;
+  const couples = Array.from(treeEl.querySelectorAll('.couple')).filter(el=>el.getBoundingClientRect().width);
+  const rect = el => el.getBoundingClientRect();
+  const rootOf = el => el.closest('.root-row > li.node');
+  const ownCouple = li => li.querySelector(':scope > .couple-wrap .couple');
+  const sameRow = (a,b) => a.top < b.bottom && b.top < a.bottom;
+  let added = 0;
 
-  for(let i = 0; i < boxes.length; i++){
-    for(let j = i + 1; j < boxes.length; j++){
-      const a = boxes[i], b = boxes[j];
-      if(!a.moved && !b.moved) continue;
-      const sameRow = a.r.top < b.r.bottom && b.r.top < a.r.bottom;
-      const overlap = a.r.right + 12 * Z - b.r.left;
-      if(!sameRow || overlap <= 1) continue;
-
-      // Push the regular box away from the in-law box
-      const pushLeftBox = b.moved && !a.moved;
-      const li = pushLeftBox ? a.li : b.li;
-      const side = pushLeftBox ? 'marginRight' : 'marginLeft';
-      li.style[side] = ((parseFloat(li.style[side]) || 0) + overlap / Z) + 'px';
-      return true;
+  // The family a box belongs to, up to the generation where the in-law family starts
+  function familyOf(el, top){
+    let li = el.closest('li.node');
+    let parent = li.parentElement.closest('li.node');
+    while(parent && rect(ownCouple(parent)).top > top + 5){
+      li = parent;
+      parent = li.parentElement.closest('li.node');
     }
+    const boxes = couples.filter(c=>li.contains(c));
+    return {
+      boxes,
+      left: Math.min(...boxes.map(c=>rect(c).left)),
+      right: Math.max(...boxes.map(c=>rect(c).right))
+    };
   }
-  return false;
+
+  function findClash(){
+    for(const a of couples){
+      const graft = rootOf(a);
+      if(!graft.style.transform) continue; // only in-law families were moved
+      for(const b of couples){
+        if(rootOf(b) === graft) continue;
+        const ra = rect(a), rb = rect(b);
+        if(!sameRow(ra, rb) || ra.right + GAP <= rb.left + 1 || rb.right + GAP <= ra.left + 1) continue;
+        const top = rect(ownCouple(graft)).top;
+        return [familyOf(a, top), familyOf(b, top)];
+      }
+    }
+    return null;
+  }
+
+  for(let tries = 0; tries < 60; tries++){
+    const clash = findClash();
+    if(!clash) break;
+    const [first, second] = clash.sort((a,b)=>(a.left + a.right) - (b.left + b.right));
+    const shift = first.right + GAP - second.left;
+    if(shift <= 1) break;
+    // Everything from the second family rightward moves over together
+    const cut = second.left - 1;
+    couples.filter(c=>!first.boxes.includes(c) && rect(c).left >= cut).forEach(c=>{
+      const wrap = c.closest('.couple-wrap');
+      wrap.style.left = ((parseFloat(wrap.style.left) || 0) + shift / Z) + 'px';
+    });
+    added += shift;
+  }
+
+  treeEl.style.paddingRight = (added / Z) + 'px';
 }
 
 function placeGraftRoots(){
@@ -997,6 +1095,13 @@ function placeGraftRoots(){
     if(!graftWidth) return;
     jobs.push({ rootId, rootWrap, rootLi, anchorPerson, anchorSpouse, anchorLi, graftWidth });
   });
+
+   // In-laws of in-laws: work out how deeply each family is attached
+  const depth = (job, n=0) => {
+    const host = jobs.find(o=>o !== job && o.rootLi.contains(job.anchorLi));
+    return host && n < 10 ? depth(host, n+1) : n;
+  };
+  jobs.sort((a,b)=>depth(b) - depth(a)); // make room for the deepest first
 
   // ---------- PASS 1: open up room for EVERY graft first ----------
   // (Doing all spacers before any transform is what stops one graft's
@@ -1041,12 +1146,13 @@ function placeGraftRoots(){
       // anchor's own li (used when the graft has its own children row,
       // or when the anchor has no blood parent above it).
       job.mode = 'gap';
-      job.spacer = makeSpacer(graftWidth);
+           job.spacer = makeSpacer(rootLi.getBoundingClientRect().width);
       anchorLi.parentElement.insertBefore(job.spacer, anchorLi.nextSibling);
     }
   });
 
-  // ---------- PASS 2: now that layout is final, place each graft ----------
+   // ---------- PASS 2: now that layout is final, place each graft ----------
+  jobs.reverse(); // place the family being attached to before its in-laws
   jobs.forEach(job=>{
     const { rootLi, rootWrap, anchorPerson, anchorSpouse } = job;
 
@@ -1117,11 +1223,12 @@ function placeGraftRoots(){
       let minTop = 0;
       document.querySelectorAll('.couple-wrap .couple').forEach(el=>{
         const r = el.getBoundingClientRect();
-        if(r.top < minTop) minTop = r.top;
+               const y = r.top - wrapEl.getBoundingClientRect().top + wrapEl.scrollTop;
+        if(y < minTop) minTop = y;
       });
       if(minTop < 0){
         const wrapRect = wrapEl.getBoundingClientRect();
-                wrapEl.style.paddingTop = (200 + (wrapRect.top - minTop)) + 'px';
+                       wrapEl.style.paddingTop = (200 - minTop) + 'px';
       }
     });
   }
@@ -1355,7 +1462,7 @@ function openPersonModal(id){
       <div id="fields-container">${editMode ? fieldsEdit : fieldsView}</div>
       ${editMode ? familyActions : ''}
       <div class="modal-actions">
-        ${editMode ? `<button class="primary" id="save-btn">Save</button>` : ''}
+                ${editMode ? `<button class="primary" id="save-btn">Save</button>` : `<button class="primary" id="modal-relation-btn">Find how they're related to someone (AI)</button>`}
         <button id="close-btn">Close</button>
       </div>
     </div>
@@ -1375,7 +1482,9 @@ function openPersonModal(id){
   });
 
   document.getElementById('modal-close').onclick = closeModal;
-  document.getElementById('close-btn').onclick = closeModal;
+   document.getElementById('close-btn').onclick = closeModal;
+  const relBtn = document.getElementById('modal-relation-btn');
+  if(relBtn) relBtn.onclick = ()=>{ closeModal(); openRelationModal(id); };
   overlay.addEventListener('click', (e)=>{ if(e.target===overlay) closeModal(); });
 
   // reads the open form back into p, without saving to storage yet
@@ -1799,18 +1908,59 @@ document.getElementById('import-file-input').addEventListener('change', (e)=>{
 });
 
 /* ---------- SEARCH ---------- */
-document.getElementById('search').addEventListener('input', (e)=>{
-  const q = e.target.value.trim().toLowerCase();
-  document.querySelectorAll('.person').forEach(el=>{
-    const id = el.getAttribute('data-id');
-    const p = people[id];
-    const hay = [p.nickname,p.realName,p.middleName,p.lastName].join(' ').toLowerCase();
-    if(!q){ el.classList.remove('dim'); return; }
-    if(hay.includes(q)){ el.classList.remove('dim'); }
-    else{ el.classList.add('dim'); }
-  });
-});
+const searchInput = document.getElementById('search');
+const searchList = document.createElement('div');
+searchList.style.cssText = 'display:none; position:fixed; z-index:80; width:280px; max-height:50vh; overflow-y:auto; background:#fff; border:1px solid var(--line); border-radius:8px; box-shadow:0 8px 24px rgba(0,0,0,0.15); padding:6px;';
+document.body.appendChild(searchList);
 
+function goToPerson(id){
+  searchList.style.display = 'none';
+  searchInput.blur();
+  // Open any collapsed branches above this person
+  let row = document.querySelector(`.person[data-id="${id}"]`)?.closest('.children-row');
+  while(row){
+    row.style.display = '';
+    const toggle = document.querySelector(`[data-toggle="${row.getAttribute('data-childwrap')}"]`);
+    if(toggle) toggle.textContent = '−';
+    row = row.parentElement.closest('.children-row');
+  }
+  applyZoom(0.5);
+  setTimeout(()=>jumpToPerson(id), 300);
+}
+
+function showMatches(){
+  const q = searchInput.value.trim().toLowerCase();
+  searchList.innerHTML = '';
+  if(!q){ searchList.style.display = 'none'; return; }
+  const matches = Object.values(people)
+    .filter(p=>[p.nickname,p.realName,p.middleName,p.lastName].join(' ').toLowerCase().includes(q)
+      || displayName(p).toLowerCase().includes(q))
+    .slice(0, 20);
+
+  matches.forEach(p=>{
+    const parent = people[p.parentId], partner = people[p.spouseId];
+    let label = displayName(p);
+    if(p.nickname && p.realName) label += ` “${p.nickname}”`;
+    if(parent) label += ` (child of ${displayName(parent)})`;
+    else if(partner) label += ` (spouse of ${displayName(partner)})`;
+    const item = document.createElement('button');
+    item.style.cssText = 'display:block; width:100%; text-align:left; border:none;';
+    item.textContent = label;
+    item.onclick = ()=>goToPerson(p.id);
+    searchList.appendChild(item);
+  });
+  if(!matches.length) searchList.textContent = 'No matches.';
+
+  const r = searchInput.getBoundingClientRect();
+  searchList.style.top = (r.bottom + 4) + 'px';
+  searchList.style.left = Math.max(8, Math.min(r.left, window.innerWidth - 288)) + 'px';
+  searchList.style.display = 'block';
+}
+searchInput.addEventListener('input', showMatches);
+searchInput.addEventListener('focus', showMatches);
+document.addEventListener('click', e=>{
+  if(e.target !== searchInput && !searchList.contains(e.target)) searchList.style.display = 'none';
+});
 /* ---------- ZOOM ---------- */
 // Uses the CSS `zoom` property (not `transform: scale`) on #tree itself.
 // Unlike transform, `zoom` changes the element's actual layout box, so
@@ -1819,12 +1969,19 @@ document.getElementById('search').addEventListener('input', (e)=>{
 // need zero changes, and scrolling to reach an over-large zoomed-in tree
 // just works via #tree-wrap's own scrollbars.
 let currentZoom = 1;
-const ZOOM_MIN = 0.3, ZOOM_MAX = 2.5, ZOOM_STEP = 0.1;
+const ZOOM_MIN = 0.05, ZOOM_MAX = 2.5, ZOOM_STEP = 0.1;
 
 // Makes the scroll area match the size of the zoomed tree
 function fitTree(){
   const treeEl = document.getElementById('tree');
-  treeEl.style.marginRight = (treeEl.offsetWidth * (currentZoom - 1)) + 'px';
+  const left = treeEl.getBoundingClientRect().left;
+  let right = 0;
+  treeEl.querySelectorAll('.couple').forEach(el=>{
+    const r = el.getBoundingClientRect();
+    if(r.width) right = Math.max(right, r.right - left);
+  });
+  // End the scroll area just past the last box
+  if(right) document.getElementById('tree-size').style.width = (right + 20) + 'px';
   treeEl.style.marginBottom = (treeEl.offsetHeight * (currentZoom - 1)) + 'px';
 }
 
@@ -1836,7 +1993,7 @@ function applyZoom(z){
 
   // Remember which spot of the tree is in the middle of the screen
   const cx = wrapEl.getBoundingClientRect().left + wrapEl.clientWidth/2;
-  const cy = window.innerHeight/2;
+  const cy = wrapEl.getBoundingClientRect().top + wrapEl.clientHeight/2;
   const before = treeEl.getBoundingClientRect();
   const x = (cx - before.left) / oldZoom;
   const y = (cy - before.top) / oldZoom;
@@ -1848,13 +2005,13 @@ function applyZoom(z){
   // Scroll so that same spot is back in the middle
   const after = treeEl.getBoundingClientRect();
   wrapEl.scrollLeft += after.left + x * currentZoom - cx;
-  window.scrollBy(0, after.top + y * currentZoom - cy);
+    wrapEl.scrollTop += after.top + y * currentZoom - cy;
 
   requestAnimationFrame(()=>{ positionGraftRoots(); drawConnectors(); });
 }
 
-document.getElementById('zoom-in').addEventListener('click', ()=>applyZoom(currentZoom + ZOOM_STEP));
-document.getElementById('zoom-out').addEventListener('click', ()=>applyZoom(currentZoom - ZOOM_STEP));
+document.getElementById('zoom-in').addEventListener('click', ()=>applyZoom(currentZoom * 1.25));
+document.getElementById('zoom-out').addEventListener('click', ()=>applyZoom(currentZoom / 1.25));
 document.getElementById('zoom-level').addEventListener('click', ()=>applyZoom(1));
 
 // Ctrl/Cmd + scroll wheel (this is also how trackpad pinch-to-zoom is
@@ -1890,10 +2047,13 @@ window.addEventListener('resize', ()=>{ positionGraftRoots(); drawConnectors(); 
 (async function init(){
     await loadData();
   renderTree();
-  // Start in the middle of the tree
+   // Start at 50%, centered on Aneesa Sultana and Baredada
   setTimeout(()=>{
-    const wrapEl = document.getElementById('tree-wrap');
-    wrapEl.scrollLeft = (wrapEl.scrollWidth - wrapEl.clientWidth) / 2;
+    applyZoom(0.5);
+    setTimeout(()=>{
+      const couple = document.querySelector('.person[data-id="p2"]')?.closest('.couple');
+      if(couple) couple.scrollIntoView({block:'center', inline:'center'});
+    }, 400);
   }, 300);
 
   // Netlify (and some hosts) can finish the first render before fonts/layout
@@ -1912,6 +2072,208 @@ window.addEventListener('resize', ()=>{ positionGraftRoots(); drawConnectors(); 
     }, 150);
   });
 })();
+</script>
+<script>
+/* ---------- RELATIONSHIP FINDER ---------- */
+function buildFamilyGraph(){
+  // Records linked as "same person" count as one
+  const id = x => {
+    const s = people[x] && people[x].samePersonId;
+    return s && people[s] && s < x ? s : x;
+  };
+  const parents = {}, spouses = {}, ids = new Set();
+  Object.keys(people).forEach(k=>{ ids.add(id(k)); parents[id(k)] = parents[id(k)] || new Set(); spouses[id(k)] = spouses[id(k)] || new Map(); });
+  Object.values(people).forEach(p=>{
+    const me = id(p.id);
+    if(p.spouseId && people[p.spouseId]){
+      spouses[me].set(id(p.spouseId), !!p.divorced);
+      spouses[id(p.spouseId)].set(me, !!p.divorced);
+    }
+    if(p.parentId && people[p.parentId]){
+      parents[me].add(id(p.parentId));
+      const married = getSpouses(p.parentId);
+      const other = people[p.otherParentId] ? p.otherParentId : (married.length === 1 ? married[0].id : null);
+      if(other) parents[me].add(id(other));
+    }
+  });
+  return { id, ids:[...ids], parents, spouses, paths:{} };
+}
+
+// Every line going up from a person
+function upPaths(g, x){
+  if(g.paths[x]) return g.paths[x];
+  const out = [];
+  (function walk(path){
+    out.push(path);
+    g.parents[path[path.length-1]].forEach(p=>{ if(!path.includes(p)) walk([...path, p]); });
+  })([x]);
+  return g.paths[x] = out;
+}
+
+// All blood connections between a and b, closest first
+function bloodLinks(g, a, b){
+  const byTop = {};
+  upPaths(g, b).forEach(q=>{ (byTop[q[q.length-1]] = byTop[q[q.length-1]] || []).push(q); });
+  const found = {};
+  upPaths(g, a).forEach(p=>{
+    const top = p[p.length-1];
+    (byTop[top] || []).forEach(q=>{
+      if(p.slice(0,-1).some(n=>q.includes(n)) || q.slice(0,-1).includes(top)) return;
+      const da = p.length-1, db = q.length-1;
+      const key = da + '|' + db + '|' + p.slice(0,-1) + '|' + q.slice(0,-1);
+      if(!found[key]) found[key] = { da, db, tops:new Set(), p, q };
+      found[key].tops.add(top);
+    });
+  });
+  return Object.values(found).map(f=>{
+    f.half = f.da > 0 && f.db > 0 && f.tops.size === 1 &&
+      g.parents[f.p[f.da-1]].size === 2 && g.parents[f.q[f.db-1]].size === 2;
+    return f;
+  }).sort((x,y)=>(x.da + x.db) - (y.da + y.db));
+}
+
+function word(person, female, male, neutral){
+  const gender = people[person].gender;
+  return gender === 'Female' ? female : gender === 'Male' ? male : neutral;
+}
+function ordinal(n){ return n + (n===1?'st':n===2?'nd':n===3?'rd':'th'); }
+
+// What b is to a
+function bloodName(f, b){
+  const { da, db, half } = f;
+  const h = half ? 'half-' : '';
+  const great = n => 'great-'.repeat(Math.max(0, n-2)) + (n >= 2 ? 'grand' : '');
+  const older = n => n === 1 ? 'parent' : great(n) + 'parent';
+  const sibling = h + word(b, 'sister', 'brother', 'sibling');
+  const parent = () => great(db) + word(b, 'mother', 'father', 'parent');
+  const child = n => great(n) + word(b, 'daughter', 'son', 'child');
+  if(da === 0) return child(db);
+  if(db === 0){
+    const g = people[b].gender;
+    return g ? great(da) + (g === 'Female' ? 'mother' : 'father') : older(da);
+  }
+  if(da === 1 && db === 1) return sibling;
+  if(db === 1) return older(da-1) + "'s " + sibling;
+  if(da === 1) return sibling + "'s " + child(db-1);
+  const cousin = h + ordinal(Math.min(da,db)-1) + ' cousin';
+  if(da === db) return cousin;
+  if(da > db) return older(da-db) + "'s " + cousin;
+  return cousin + "'s " + child(db-da);
+}
+
+// Shortest chain through marriages (step and in-law relations)
+function marriageChain(g, a, b){
+  const queue = [{ at:a, blood:false, cost:0, steps:[] }];
+  const seen = new Set();
+  while(queue.length){
+    queue.sort((x,y)=>x.cost - y.cost);
+    const s = queue.shift();
+    if(s.at === b) return s.steps;
+    const key = s.at + s.blood;
+    if(seen.has(key)) continue;
+    seen.add(key);
+    g.spouses[s.at].forEach((ex, other)=>{
+      queue.push({ at:other, blood:false, cost:s.cost + 100,
+        steps:[...s.steps, { to:other, name:(ex?'ex-':'') + word(other, 'wife', 'husband', 'spouse'), type:'spouse' }] });
+    });
+    if(s.blood) continue;
+    g.ids.forEach(other=>{
+      if(other === s.at) return;
+      const f = bloodLinks(g, s.at, other)[0];
+      if(!f) return;
+      const type = f.da===1 && f.db===0 ? 'parent' : f.da===0 && f.db===1 ? 'child' : f.da===1 && f.db===1 ? 'sibling' : 'other';
+      queue.push({ at:other, blood:true, cost:s.cost + f.da + f.db,
+        steps:[...s.steps, { to:other, name:bloodName(f, other), type }] });
+    });
+  }
+  return null;
+}
+
+// Turns chains like "wife's mother" into "mother-in-law"
+function chainName(steps){
+  const t = steps.map(s=>s.type).join(' ');
+  const w = (f, m, n) => word(steps[steps.length-1].to, f, m, n);
+  let used = 0, name = '';
+  if(t.startsWith('parent spouse child')){ used = 3; name = 'step-' + w('sister','brother','sibling'); }
+  else if(t.startsWith('parent spouse')){ used = 2; name = 'step-' + w('mother','father','parent'); }
+  else if(t.startsWith('spouse child')){ used = 2; name = 'step-' + w('daughter','son','child'); }
+  else if(t.startsWith('spouse parent')){ used = 2; name = w('mother','father','parent') + '-in-law'; }
+  else if(t.startsWith('spouse sibling') || t.startsWith('sibling spouse')){ used = 2; name = w('sister','brother','sibling') + '-in-law'; }
+  else if(t.startsWith('child spouse')){ used = 2; name = w('daughter','son','child') + '-in-law'; }
+  if(!used) return steps.map(s=>s.name).join("'s ");
+  // Name the first part by the person it ends on
+  const end = steps[used-1].to;
+  const fixed = chainName.fix(name, end);
+  return [fixed, ...steps.slice(used).map(s=>s.name)].join("'s ");
+}
+chainName.fix = (name, end) => {
+  const g = people[end].gender;
+  const pick = (f, m, n) => g === 'Female' ? f : g === 'Male' ? m : n;
+  return name
+    .replace(/sister|brother|sibling/, pick('sister','brother','sibling'))
+    .replace(/mother|father|parent/, pick('mother','father','parent'))
+    .replace(/daughter|son(?!-)|child/, pick('daughter','son','child'));
+};
+
+function describeRelation(first, second){
+  const g = buildFamilyGraph();
+  const a = g.id(first), b = g.id(second);
+  if(a === b) return ['These are the same person.'];
+  const names = bloodLinks(g, a, b).map(f=>bloodName(f, b));
+  if(g.spouses[a].has(b)) names.unshift((g.spouses[a].get(b)?'ex-':'') + word(b, 'wife', 'husband', 'spouse'));
+  if(!names.length){
+    const chain = marriageChain(g, a, b);
+    if(chain) names.push(chainName(chain));
+  }
+  return [...new Set(names)];
+}
+
+function openRelationModal(startId){
+  const labels = new Map();
+  Object.values(people).forEach(p=>{
+    const parent = people[p.parentId], partner = people[p.spouseId];
+    let label = displayName(p);
+    if(parent) label += ' (child of ' + displayName(parent) + ')';
+    else if(partner) label += ' (spouse of ' + displayName(partner) + ')';
+    let unique = label, n = 2;
+    while(labels.has(unique)) unique = label + ' #' + n++;
+    labels.set(unique, p.id);
+  });
+
+  const overlay = document.createElement('div');
+  overlay.className = 'overlay';
+  const box = 'width:100%; padding:9px 10px; margin-bottom:10px; border:1px solid var(--line); border-radius:6px; font-family:inherit; font-size:14px;';
+  overlay.innerHTML = `
+    <div class="modal">
+      <h2>How are we related?</h2>
+      <div class="sub">Type a name, then pick it from the list.</div>
+      <datalist id="rel-list">${[...labels.keys()].sort().map(l=>`<option value="${escAttr(l)}">`).join('')}</datalist>
+      <input type="text" id="rel-a" list="rel-list" placeholder="First person" style="${box}">
+      <input type="text" id="rel-b" list="rel-list" placeholder="Second person" style="${box}">
+      <div id="rel-result"></div>
+      <div class="modal-actions">
+        <button class="primary" id="rel-go">Find</button>
+        <button id="rel-close">Close</button>
+      </div>
+    </div>`;
+  document.body.appendChild(overlay);
+   overlay.querySelector('#rel-close').onclick = ()=>overlay.remove();
+  if(startId) overlay.querySelector('#rel-a').value = [...labels.keys()].find(l=>labels.get(l) === startId) || '';
+  overlay.querySelector('#rel-go').onclick = ()=>{
+    const a = labels.get(overlay.querySelector('#rel-a').value);
+    const b = labels.get(overlay.querySelector('#rel-b').value);
+    const result = overlay.querySelector('#rel-result');
+    if(!a || !b){ result.textContent = 'Pick both people from the list.'; return; }
+    const names = describeRelation(a, b);
+    if(!names.length){ result.textContent = 'No connection found in the tree.'; return; }
+    if(names[0].startsWith('These')){ result.textContent = names[0]; return; }
+    const from = displayName(people[a]), to = displayName(people[b]);
+    result.innerHTML = names.map((n,i)=>
+      `<p>${i ? '<em>Alternative pathway:</em> ' : ''}<strong>${to}</strong> is <strong>${from}</strong>’s ${n}.</p>`
+    ).join('');
+  };
+}
+document.getElementById('relation-btn').addEventListener('click', ()=>openRelationModal());
 </script>
 </body>
 </html>
