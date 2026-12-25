@@ -2275,5 +2275,23 @@ function openRelationModal(startId){
 }
 document.getElementById('relation-btn').addEventListener('click', ()=>openRelationModal());
 </script>
+<script>
+// Spouse wins, and only relatives past 3rd cousins list several relations
+function describeRelation(first, second){
+  const g = buildFamilyGraph();
+  const a = g.id(first), b = g.id(second);
+  if(a === b) return ['These are the same person.'];
+  if(g.spouses[a].has(b)) return [(g.spouses[a].get(b)?'ex-':'') + word(b, 'wife', 'husband', 'spouse')];
+  let links = bloodLinks(g, a, b).sort((x,y)=>(x.da + x.db) - (y.da + y.db) || x.half - y.half);
+  const distant = links.length && Math.min(links[0].da, links[0].db) >= 4 && links[0].da + links[0].db > 8;
+  if(!distant) links = links.slice(0, 1);
+  const names = links.map(f=>bloodName(f, b));
+  if(!names.length){
+    const chain = marriageChain(g, a, b);
+    if(chain) names.push(chainName(chain));
+  }
+  return [...new Set(names)];
+}
+</script>
 </body>
 </html>
